@@ -155,6 +155,13 @@ export function offlineOperation(state,route,b){
   const rounds=d.rounds.filter(r=>r.task===b.task).map(r=>summary(r.id));
   return {rounds,answers:rounds.flatMap(r=>answers(r.id).map(a=>{const i=items(r.id)[a.pos];return {...a,question:i.question,version:i.version,selected:parse(a.selected),body:body(i.version)};}))};
  }
+ case 'prepareUpdate':{
+  if(typeof b.version!=='string'||!/^\d+\.\d+\.\d+$/.test(b.version))fail('程序版本无效');
+  if(state.releaseBackup===b.version)return {};
+  const name=d.tasks.length?save(state):null;
+  state.releaseBackup=b.version;
+  return {name};
+ }
  case 'backup':return {name:save(state)};
  case 'backups':return state.backups.map(x=>x.name);
  case 'restore':{

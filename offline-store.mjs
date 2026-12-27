@@ -8,13 +8,13 @@ export function openStore(){
   request.onsuccess=()=>{const db=request.result;db.onversionchange=()=>db.close();resolve(db);};
  });
 }
-export function access(db,write,operation){
+export function access(db,write,operation,key='main'){
  return new Promise((resolve,reject)=>{
   const t=db.transaction('state',write?'readwrite':'readonly'), s=t.objectStore('state');
   let result, problem;
-  const request=s.get('main');
+  const request=s.get(key);
   request.onsuccess=()=>{
-   try{const output=operation(request.result);result=output.result;if(write)s.put(output.state,'main');}
+   try{const output=operation(request.result);result=output.result;if(write)s.put(output.state,key);}
    catch(e){problem=e;t.abort();}
   };
   t.oncomplete=()=>resolve(result);

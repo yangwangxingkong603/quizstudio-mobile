@@ -1,5 +1,19 @@
-const offline=location.pathname==='/quizstudio-mobile/';
-const localApi=offline?import('/quizstudio-mobile/offline-api.mjs'):null;
+import {preferences,compressAvatar} from './preferences.mjs';
+import {createUpdater,VERSION} from './updates.mjs';
+
+const offline=document.documentElement.hasAttribute('data-offline');
+const localApi=offline?import('./offline-api.mjs'):null;
+let profile={name:'我的刷题空间',avatar:null,hiddenRounds:[],randomRounds:[]}, avatarUrl='', versionInfo={current:VERSION,latest:VERSION,status:'正在检查',offer:false};
+let profileReady, releaseReady;
+async function updateProfile(change){
+ const next=await preferences(change);
+ if(next.avatar!==profile.avatar){
+  if(avatarUrl)URL.revokeObjectURL(avatarUrl);
+  avatarUrl=next.avatar?URL.createObjectURL(next.avatar):'';
+ }
+ profile=next;
+}
+
 let packPreview, installPrompt;
 const $=s=>document.querySelector(s), main=$('#main'), taskSelect=$('#tasks');
 let task=localStorage.getItem(offline?'quiz-offline-task':'quiz-task')||'', state, game, preview, timer, notification, queue=Promise.resolve(), renderId=0;
@@ -22,15 +36,43 @@ function chooseTasks(){
 }
 function go(page){const value='#'+page;if(location.hash===value)render();else location.hash=value;}
 const metrics=entries=>`<div class="grid">${entries.map(([label,value])=>`<div class="metric"><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>`;
-function recent(rounds){
- return rounds.length?rounds.map(r=>`<div class="panel row spread"><div><strong>${r.mode}</strong> · ${r.answered}/${r.total}<div class="muted">${date(r.completed||r.created)} · ${r.completed?`正确 ${r.correct} 题`:'进行中'}</div></div>${button(r.completed?'查看':'继续','open','',idattr(r.id))}</div>`).join(''):no('还没有学习记录');
+const visibleRounds=rounds=>rounds.filter(r=>!profile.hiddenRounds.includes(r.id));
+const roundLabel=r=>r.mode==='全部'?(profile.randomRounds.includes(r.id)?'随机刷题':'全库练习'):r.mode;
+const avatar=()=>avatarUrl?`<img class="avatar" src="${avatarUrl}" alt="个人头像">`:`<span class="avatar avatar-default" aria-hidden="true">${esc(Array.from(profile.name)[0]||'我')}</span>`;
+function updatePanel(){
+ if(!offline)return '';
+ const v=versionInfo;
+ return `<section class="panel version-panel"><h2>程序更新</h2><p class="muted">当前版本 ${esc(v.current)} · 最新版本 ${esc(v.latest)}</p><p role="status">${esc(v.status)}</p>
+ ${v.offer?`<p class="muted">${esc(v.notes)}</p><div class="row">${button('立即更新','applyUpdate','primary')}${button('稍后更新','laterUpdate')}</div>`:''}</section>`;
+}
+function profilePanel(){
+ return `<section class="profile-strip">${avatar()}<strong>${esc(profile.name)}</strong><a href="#profile">编辑资料</a></section>`;
+}
+function profilePage(){
+ return `<h1>个人资料</h1><section class="panel stack"><div class="row">${avatar()}<strong>${esc(profile.name)}</strong></div>
+ <label>显示名称<input class="block" type="text" id="profileName" maxlength="32" value="${esc(profile.name)}"></label>
+ <div>${button('保存名称','saveName','primary')}</div>
+ <label>选择头像（照片或文件）<input class="block" id="avatarFile" type="file" accept="image/*"></label>
+ ${profile.avatar?'<div>'+button('移除头像','removeAvatar')+'</div>':''}</section><div id="profile-update">${updatePanel()}</div>`;
+}
+function recent(rounds,{history=false,hidden=false}={}){
+ return rounds.length?rounds.map(r=>`<div class="panel row spread"><div><strong>${roundLabel(r)}</strong> · ${r.answered}/${r.total}<div class="muted">${date(r.completed||r.created)} · ${r.completed?`正确 ${r.correct} 题`:'进行中'}</div></div>
+ <div class="row">${hidden?button('恢复','restoreRound','',idattr(r.id)):button(r.completed?'查看':'继续','open','',idattr(r.id))}${history&&!hidden?button('删除','hideRound','danger',idattr(r.id)):''}</div></div>`).join(''):no('还没有学习记录');
+}
+function historyPage(){
+ const all=state.rounds??[], visible=visibleRounds(all), hidden=all.filter(r=>profile.hiddenRounds.includes(r.id));
+ return `<h1>学习记录</h1><p class="muted">共 ${visible.length} 轮 · 完成 ${visible.filter(r=>r.completed).length} 轮</p>${recent(visible,{history:true})}
+ ${hidden.length?`<details class="panel"><summary>恢复已从列表删除的记录（${hidden.length}）</summary>${recent(hidden,{hidden:true})}</details>`:''}`;
 }
 function home(){
- if(!state.task)return `<section class="hero"><h1>随身刷题</h1><p>导入题库，开始第一轮练习。</p><a class="tile" href="#manage">导入题库</a></section>`;
+ const intro=profilePanel();
+ if(!state.task)return intro+`<section class="hero"><h1>随身刷题</h1><p>导入题库，开始第一轮练习。</p><a class="tile" href="#manage">导入题库</a></section><div id="home-update">${updatePanel()}</div>`;
  const {stats,rounds}=state, active=rounds.find(r=>!r.completed);
- return `<section class="hero"><h1>${esc(state.task.name)}</h1><p>${stats.done} / ${stats.total} 道题已作答</p><div class="row">${active?button('继续练习','open','',idattr(active.id)):''}${button('开始刷题','start')}${button('随机刷题','random')}</div></section>`+
+ return intro+`<section class="hero"><h1>${esc(state.task.name)}</h1><p>${stats.done} / ${stats.total} 道题已作答</p>
+ <div class="row">${active?button('继续练习','open','',idattr(active.id)):''}${button('开始刷题','start')}${button('随机刷题','random')}</div>
+ <p class="practice-note">开始刷题按题库顺序 · 随机刷题每轮重新排序</p></section>`+
  metrics([['题库题数',stats.total],['已完成',stats.done],['累计作答',stats.attempts],['当前错题',stats.wrong],['收藏题',stats.favorites]])+
- '<div class="grid"><a class="tile" href="#wrong">错题本</a><a class="tile" href="#favorites">我的收藏</a><a class="tile" href="#history">学习记录</a><a class="tile" href="#manage">题库管理</a></div><h2>最近练习</h2>'+recent(rounds.slice(0,3));
+ '<div class="grid"><a class="tile" href="#wrong">错题本</a><a class="tile" href="#favorites">我的收藏</a><a class="tile" href="#history">学习记录</a><a class="tile" href="#manage">题库管理</a></div><h2>最近练习</h2>'+recent(visibleRounds(rounds).slice(0,3))+`<div id="home-update">${updatePanel()}</div>`;
 }
 function quiz(){
  const {round:r,item:q}=game;
@@ -87,9 +129,9 @@ function packPanel(){
 }
 function manage(backups){
  const t=state.task;
- return `<h1>题库管理</h1>${offline?'<p class="muted">手机独立版 · 题库和学习记录保存在此设备</p>':'<p><a href="/quizstudio-mobile/">打开手机独立版</a></p>'}<section class="panel stack"><h2>导入题库</h2>
- <label>选择文件（可多选）<input class="block" id="files" type="file" multiple accept=".xlsx,.docx,.md,.txt,.pdf,.zip"></label>
- <label>选择文件夹<input class="block" id="folder" type="file" webkitdirectory multiple></label>
+ return `<h1>题库管理</h1>${offline?'<p class="muted">手机独立版 · 题库和学习记录保存在此设备</p>':'<p><a href="/offline/">打开手机独立版</a></p>'}<section class="panel stack"><h2>导入题库</h2>
+ <p class="muted">微信收到题库后，请先选择存储到文件，然后在这里添加题库文件。</p>
+ <label class="file-action">添加题库文件<input id="files" type="file" multiple aria-label="添加题库文件"></label>
  ${offline?'':`<label>服务器路径<input class="block" type="text" id="path" value="${esc(state.roots[0]||'')}" placeholder="已授权的目录或文件"></label>`}
  ${t?`<label><input type="checkbox" id="update"> 更新当前任务 · ${esc(t.name)}</label>`:''}
  <div class="row">${button('预览上传文件','upload','primary')}${offline?'':button('扫描服务器路径','scan')}</div></section>${previewPanel()}
@@ -104,19 +146,26 @@ async function render(){
  clearTimeout(timer);
  try{
   const current=page();
+  profileReady??=updateProfile().catch(e=>{notice(e.message);profileReady=null;});
+  await profileReady;
+  if(offline){
+   releaseReady??=api('prepareUpdate',{version:VERSION}).catch(e=>notice('升级前备份未能保存：'+e.message));
+   await releaseReady;
+  }
   state=await api('home',{task});
   if(rid!==renderId)return;
   saveTask(state.task?.id);chooseTasks();
-  document.querySelectorAll('nav a').forEach(a=>a.getAttribute('href')==='#'+current?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+  document.querySelectorAll('nav a').forEach(a=>new URL(a.href).hash==='#'+current?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   let html;
-  if(current==='manage')html=manage(await api('backups'));
+  if(current==='profile')html=profilePage();
+  else if(current==='history')html=historyPage();
+  else if(current==='manage')html=manage(await api('backups'));
   else if(current==='quiz'||current==='report'){
    const id=location.hash.split('/')[1];if(!id){go('home');return;}
    const g=await api('round',{id});if(rid!==renderId)return;
    game=g;if(game.round.task!==task){saveTask(game.round.task);chooseTasks();}
    html=current==='report'&&g.round.completed?report():quiz();
   }else if(!state.task)html=home();
-  else if(current==='history')html='<h1>学习记录</h1>'+recent(state.rounds);
   else if(['wrong','favorites'].includes(current)){
    const mode=current==='wrong'?'错题':'收藏', byTime=location.hash.endsWith('/time');
    html=listPage(mode,await api('list',{task,mode,byTime}),byTime);
@@ -144,20 +193,42 @@ function download(name,data){
  const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
 const mode=()=>page()==='wrong'?'错题':'收藏';
-async function start(mode,extra={}){setGame(await api('start',{task,mode,...extra}));}
+async function start(mode,extra={}){
+ const g=await api('start',{task,mode,...extra});
+ if(extra.shuffle&&mode==='全部')await updateProfile(data=>{data.randomRounds.push(g.round.id);}).catch(e=>notice(e.message));
+ setGame(g);
+}
 async function doAction(a,el){
  const id=el.dataset.id, r=game?.round;
  switch(a){
  case 'retry':return render();
+ case 'saveName':{
+  const name=$('#profileName').value.trim();
+  await updateProfile(data=>{data.name=name||'我的刷题空间';});notice('显示名称已保存');return render();
+ }
+ case 'removeAvatar':await updateProfile(data=>{data.avatar=null;});notice('已恢复默认头像');return render();
+ case 'hideRound':{
+  if(!state.rounds.some(round=>round.id===id))throw Error('找不到记录');
+  if(!confirm('从学习记录列表删除这一条？本轮作答、错题和收藏会保留，可在学习记录底部恢复显示。'))return;
+  await updateProfile(data=>{if(!data.hiddenRounds.includes(id))data.hiddenRounds.push(id);});
+  notice('已从学习记录列表删除');return render();
+ }
+ case 'restoreRound':await updateProfile(data=>{data.hiddenRounds=data.hiddenRounds.filter(value=>value!==id);});return render();
+ case 'applyUpdate':return updater.update();
+ case 'laterUpdate':return updater.later();
  case 'start':return start('全部');
  case 'random':return start('全部',{shuffle:true});
  case 'open':return go((state.rounds.find(x=>x.id===id)?.completed?'report/':'quiz/')+id);
  case 'previous':return move(r.cursor-1);
- case 'next':return move(r.cursor+1);
- case 'unanswered':return jump();
+ case 'next':
+  if(!game.item.submitted){notice('此题尚未作答');return;}
+  return move(r.cursor+1);
+ case 'unanswered':
+  if(!game.item.submitted){notice('此题尚未作答');return;}
+  return jump();
  case 'report':return go('report/'+r.id);
  case 'review':return go('quiz/'+r.id);
- case 'again':return start(r.mode==='本轮错题'?'全部':r.mode);
+ case 'again':return start(r.mode==='本轮错题'?'全部':r.mode,{shuffle:profile.randomRounds.includes(r.id)});
  case 'roundWrong':return start('本轮错题',{previous:r.id});
  case 'quizFavorite':{
   const q=game.item;await api('favorite',{question:q.id,on:!q.favorite,round:r.id});
@@ -182,10 +253,10 @@ async function doAction(a,el){
   const updating=$('#update')?.checked, body={task:updating?task:null};
   if(a==='scan'){body.path=$('#path').value.trim();if(!body.path)throw Error('请输入服务器路径');}
   else{
-   const files=[...$('#files').files,...$('#folder').files];
+   const files=[...$('#files').files];
    if(!files.length||files.length>150||files.reduce((n,f)=>n+f.size,0)>32e6)throw Error('请选择文件，最多 150 个、合计 32 MB');
    body.files=await Promise.all(files.map(f=>new Promise((resolve,reject)=>{
-    const reader=new FileReader();reader.onerror=reject;reader.onload=()=>resolve({name:f.webkitRelativePath||f.name,data:reader.result.split(',')[1]});reader.readAsDataURL(f);
+    const reader=new FileReader();reader.onerror=reject;reader.onload=()=>resolve({name:f.name,data:reader.result.split(',')[1]});reader.readAsDataURL(f);
    })));
   }
   if(preview)await api('cancel',{token:preview.token});
@@ -251,28 +322,32 @@ main.addEventListener('click',async event=>{
  busy=true;el.disabled=true;
  try{await doAction(el.dataset.act,el);}catch(e){notice(e.message);}finally{busy=false;if(el.isConnected)el.disabled=false;}
 });
-main.addEventListener('change',event=>{
+main.addEventListener('change',async event=>{
+ if(event.target.id==='avatarFile'){
+  const file=event.target.files[0];if(!file)return;
+  event.target.disabled=true;
+  try{const avatar=await compressAvatar(file);await updateProfile(data=>{data.avatar=avatar;});notice('头像已保存');await render();}
+  catch(error){notice(error.message);}
+  finally{event.target.disabled=false;}
+  return;
+ }
  if(event.target.name!=='choice'||!game||game.item.submitted)return;
  const {id,cursor:pos}=game.round, selected=currentSelected();game.item.selected=selected;
  queue=queue.catch(()=>{}).then(()=>api('draft',{id,pos,selected})).catch(e=>notice(e.message));
 });
 taskSelect.addEventListener('change',()=>{if(preview)api('cancel',{token:preview.token}).catch(()=>{});preview=null;saveTask(taskSelect.value);game=null;go('home');});
 window.addEventListener('hashchange',render);
+const updater=offline?createUpdater({
+ state:value=>{
+  versionInfo=value;
+  const host=document.getElementById('home-update')||document.getElementById('profile-update');
+  if(host)host.innerHTML=updatePanel();
+ },
+ ready:()=>{const status=document.getElementById('offline-ready');if(status)status.textContent='离线资源已准备';},
+ beforeUpdate:async version=>{await sync();await api('prepareUpdate',{version});}
+}):null;
 if(offline){
  addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;});
- if(!isSecureContext)notice('请通过受信任的 HTTPS 打开离线版。');
- else if('serviceWorker' in navigator){
-  const ready=()=>{if(!navigator.serviceWorker.controller?.scriptURL.endsWith('/quizstudio-mobile/sw.js'))return;const status=document.getElementById('offline-ready');if(status)status.textContent='离线资源已准备';};
-  if(navigator.serviceWorker.controller)ready();
-  navigator.serviceWorker.addEventListener('controllerchange',ready);
-  navigator.serviceWorker.register('/quizstudio-mobile/sw.js',{scope:'/quizstudio-mobile/'}).then(reg=>{
-   const tell=()=>notice('离线版有更新，重新打开应用即可使用。');
-   if(reg.waiting)tell();
-   reg.addEventListener('updatefound',()=>reg.installing?.addEventListener('statechange',e=>{
-    if(e.target.state==='installed'&&navigator.serviceWorker.controller)tell();
-   }));
-  }).catch(e=>notice('离线资源缓存失败：'+e.message));
- }
+ updater.connect().catch(e=>notice('离线资源缓存失败：'+e.message));
 }else if(isSecureContext&&'serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(console.error);
 render();
-
