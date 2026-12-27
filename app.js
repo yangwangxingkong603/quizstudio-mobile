@@ -14,7 +14,7 @@ async function updateProfile(change){
  profile=next;
 }
 
-let packPreview, installPrompt;
+let packPreview, installPrompt, fileImport, importing=false;
 const $=s=>document.querySelector(s), main=$('#main'), taskSelect=$('#tasks');
 let task=localStorage.getItem(offline?'quiz-offline-task':'quiz-task')||'', state, game, preview, timer, notification, queue=Promise.resolve(), renderId=0;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
@@ -31,13 +31,18 @@ async function api(route,body={}){
 }
 function saveTask(id){task=id||'';localStorage.setItem(offline?'quiz-offline-task':'quiz-task',task);}
 function chooseTasks(){
- taskSelect.innerHTML=state.tasks.length?state.tasks.map(t=>`<option value="${t.id}" ${t.id===task?'selected':''}>${esc(t.name)}${t.archived?'（已归档）':''}</option>`).join(''):'<option>还没有题库</option>';
- taskSelect.disabled=!state.tasks.length;
+ const single=document.getElementById('single-task'), multiple=state.tasks.length>1;
+ taskSelect.hidden=!multiple;
+ single.hidden=multiple;
+ single.textContent=state.task?.name||'还没有题库';
+ single.title=single.textContent;
+ taskSelect.innerHTML=state.tasks.map(t=>`<option value="${esc(t.id)}" ${t.id===task?'selected':''}>${esc(t.name)}${t.archived?'（已归档）':''}</option>`).join('');
+ taskSelect.disabled=!multiple;
 }
 function go(page){const value='#'+page;if(location.hash===value)render();else location.hash=value;}
 const metrics=entries=>`<div class="grid">${entries.map(([label,value])=>`<div class="metric"><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>`;
 const visibleRounds=rounds=>rounds.filter(r=>!profile.hiddenRounds.includes(r.id));
-const roundLabel=r=>r.mode==='全部'?(profile.randomRounds.includes(r.id)?'随机刷题':'全库练习'):r.mode;
+const roundLabel=r=>r.mode==='全部'?((r.shuffle??profile.randomRounds.includes(r.id))?'随机刷题':'全库练习'):r.mode;
 const avatar=()=>avatarUrl?`<img class="avatar" src="${avatarUrl}" alt="个人头像">`:`<span class="avatar avatar-default" aria-hidden="true">${esc(Array.from(profile.name)[0]||'我')}</span>`;
 function updatePanel(){
  if(!offline)return '';
@@ -67,10 +72,10 @@ function historyPage(){
 function home(){
  const intro=profilePanel();
  if(!state.task)return intro+`<section class="hero"><h1>随身刷题</h1><p>导入题库，开始第一轮练习。</p><a class="tile" href="#manage">导入题库</a></section><div id="home-update">${updatePanel()}</div>`;
- const {stats,rounds}=state, active=rounds.find(r=>!r.completed);
+ const {stats,rounds,pending}=state;
  return intro+`<section class="hero"><h1>${esc(state.task.name)}</h1><p>${stats.done} / ${stats.total} 道题已作答</p>
- <div class="row">${active?button('继续练习','open','',idattr(active.id)):''}${button('开始刷题','start')}${button('随机刷题','random')}</div>
- <p class="practice-note">开始刷题按题库顺序 · 随机刷题每轮重新排序</p></section>`+
+ <div class="row">${button('继续答题','resume')}${button('开始刷题','start')}${button('随机刷题','random')}</div>
+ <p class="practice-note">${pending?'开始刷题按题库顺序 · 随机刷题每轮重新排序':'没有待继续的答题任务'}</p></section>`+
  metrics([['题库题数',stats.total],['已完成',stats.done],['累计作答',stats.attempts],['当前错题',stats.wrong],['收藏题',stats.favorites]])+
  '<div class="grid"><a class="tile" href="#wrong">错题本</a><a class="tile" href="#favorites">我的收藏</a><a class="tile" href="#history">学习记录</a><a class="tile" href="#manage">题库管理</a></div><h2>最近练习</h2>'+recent(visibleRounds(rounds).slice(0,3))+`<div id="home-update">${updatePanel()}</div>`;
 }
@@ -127,6 +132,77 @@ function packPanel(){
  <div class="row">${button('确认备份并合并','packCommit','primary',p.conflicts.some(x=>x.blocking)?'disabled':'')}${button('取消','packCancel')}</div></div>`:''}
  </section>`;
 }
+function importFeedback(){
+ const x=fileImport;
+ if(!x)return '';
+ const issues=x.issues??[];
+ return `<p role="status" class="${x.error?'bad':'muted'}">${esc(x.message)}</p>
+ ${x.totals?`<p>共 ${x.total} 道 · 单选 ${x.totals['单选题']} · 多选 ${x.totals['多选题']} · 判断 ${x.totals['判断题']} · 异常 ${issues.length}</p>`:''}
+ ${issues.length?`<details><summary>查看未导入的异常（${issues.length}）</summary>${issues.map(i=>`<p>${esc(i.name)} · ${esc(i.location)} · ${esc(i.reason)}</p>`).join('')}</details>`:''}`;
+}
+function manageMobile(){
+ const t=state.task;
+ return `<h1>题库管理</h1><section class="panel stack"><h2>添加题库文件</h2>
+ <p class="muted">微信收到题库后，请先选择存储到文件，然后在这里添加题库文件。</p>
+ <label class="file-action">添加题库文件<input id="files" type="file" multiple aria-label="添加题库文件" ${importing?'disabled':''}></label>
+ <div id="file-import-status" aria-live="polite">${importFeedback()}</div></section>
+ <section class="panel"><h2>已导入题库</h2>
+ ${state.tasks.length?state.tasks.map(x=>`<div class="row spread library-row"><div><strong>${esc(x.name)}</strong><div class="muted">${x.total} 道题${x.archived?' · 已归档':''}</div></div>
+ ${x.id===t?.id?'<span class="tag">当前题库</span>':button('切换','switchTask','',idattr(x.id))}</div>`).join(''):no('还没有导入题库')}
+ </section>${t?`<section class="panel"><h2>当前题库</h2><div class="row">${button('重命名','rename')}${button(t.archived?'恢复题库':'归档','archive')}${button('删除题库','delete','danger')}</div></section>`:''}`;
+}
+async function fileStage(message,details={}){
+ fileImport={message,...details};
+ const status=document.getElementById('file-import-status');
+ if(status)status.innerHTML=importFeedback();
+ await new Promise(resolve=>setTimeout(resolve,0));
+}
+async function importFiles(input){
+ const files=[...input.files];input.value='';
+ if(!files.length||importing)return;
+ importing=true;input.disabled=true;
+ let token,resultDetails={};
+ try{
+  if(files.length>150||files.reduce((n,f)=>n+f.size,0)>32e6)throw Error('最多选择 150 个文件，合计不超过 32 MB');
+  await fileStage('正在读取文件');
+  const buffers=await Promise.all(files.map(file=>new Promise((resolve,reject)=>{
+   const reader=new FileReader();reader.onerror=()=>reject(Error('无法读取 '+file.name));reader.onload=()=>resolve({name:file.name,data:reader.result.split(',')[1]});
+   reader.readAsDataURL(file);
+  })));
+  await fileStage('正在解析题目');
+  const result=await api('preview',{files:buffers});token=result.token;
+  await fileStage('正在校验答案');
+  const totals={'单选题':0,'多选题':0,'判断题':0};
+  for(const q of result.questions)totals[q.kind]++;
+  const total=result.questions.length, name=files[0].name;
+  resultDetails={totals,total,issues:result.issues};
+  if(!total)throw Error(result.issues[0]?.reason||'文件中没有可识别、可判题的题目');
+  await fileStage('正在保存题库');
+  const saved=await api('import',{token,name});token=null;
+  await fileStage('导入成功 · '+name,resultDetails);
+  if(page()==='manage'){
+   saveTask(saved.id);
+   await render();
+  }else notice('已导入 '+total+' 道题');
+ }catch(error){
+  if(token)await api('cancel',{token}).catch(()=>{});
+  await fileStage('导入失败 · '+error.message,{...resultDetails,error:true});
+  if(page()!=='manage')notice(fileImport.message);
+ }finally{
+  importing=false;
+  const picker=document.getElementById('files');if(picker)picker.disabled=false;
+ }
+}
+async function switchTask(id){
+ if(id===task||!state.tasks.some(x=>x.id===id))return;
+ clearTimeout(timer);
+ const wasPending=!!state.pending||page()==='quiz'&&!game?.round.completed;
+ await sync();
+ if(preview)await api('cancel',{token:preview.token}).catch(()=>{});
+ preview=null;saveTask(id);game=null;
+ go(page()==='manage'?'manage':'home');
+ if(wasPending)notice('已切换题库，原题库进度已保留');
+}
 function manage(backups){
  const t=state.task;
  return `<h1>题库管理</h1>${offline?'<p class="muted">手机独立版 · 题库和学习记录保存在此设备</p>':'<p><a href="/offline/">打开手机独立版</a></p>'}<section class="panel stack"><h2>导入题库</h2>
@@ -159,7 +235,7 @@ async function render(){
   let html;
   if(current==='profile')html=profilePage();
   else if(current==='history')html=historyPage();
-  else if(current==='manage')html=manage(await api('backups'));
+  else if(current==='manage')html=offline?manageMobile():manage(await api('backups'));
   else if(current==='quiz'||current==='report'){
    const id=location.hash.split('/')[1];if(!id){go('home');return;}
    const g=await api('round',{id});if(rid!==renderId)return;
@@ -177,8 +253,9 @@ function currentSelected(){return [...main.querySelectorAll('#options input:chec
 async function move(pos){await sync();const g=game;const next=await api('move',{id:g.round.id,pos});if(page()!=='quiz'||game!==g)return;game=next;main.innerHTML=quiz();}
 async function forward(){
  const r=game.round;
- if(r.cursor+1<r.total)return move(r.cursor+1);
  if(r.completed)return go('report/'+r.id);
+ if(game.advance!==null&&game.advance!==undefined)return move(game.advance);
+ if(r.cursor+1<r.total)return move(r.cursor+1);
  return jump();
 }
 async function jump(){
@@ -195,7 +272,6 @@ function download(name,data){
 const mode=()=>page()==='wrong'?'错题':'收藏';
 async function start(mode,extra={}){
  const g=await api('start',{task,mode,...extra});
- if(extra.shuffle&&mode==='全部')await updateProfile(data=>{data.randomRounds.push(g.round.id);}).catch(e=>notice(e.message));
  setGame(g);
 }
 async function doAction(a,el){
@@ -216,19 +292,29 @@ async function doAction(a,el){
  case 'restoreRound':await updateProfile(data=>{data.hiddenRounds=data.hiddenRounds.filter(value=>value!==id);});return render();
  case 'applyUpdate':return updater.update();
  case 'laterUpdate':return updater.later();
+ case 'resume':{
+  if(!task){notice('没有待继续的答题任务');return;}
+  await sync();setGame(await api('resume',{task}));return;
+ }
+ case 'switchTask':return switchTask(id);
  case 'start':return start('全部');
  case 'random':return start('全部',{shuffle:true});
- case 'open':return go((state.rounds.find(x=>x.id===id)?.completed?'report/':'quiz/')+id);
+ case 'open':{
+  const record=state.rounds.find(x=>x.id===id);
+  if(!record)throw Error('找不到学习记录');
+  if(record.completed)return go('report/'+id);
+  await sync();setGame(await api('resume',{task,id}));return;
+ }
  case 'previous':return move(r.cursor-1);
  case 'next':
   if(!game.item.submitted){notice('此题尚未作答');return;}
-  return move(r.cursor+1);
+  return r.completed?go('report/'+r.id):move(game.advance??r.cursor+1);
  case 'unanswered':
   if(!game.item.submitted){notice('此题尚未作答');return;}
-  return jump();
+  return game.advance==null?jump():move(game.advance);
  case 'report':return go('report/'+r.id);
  case 'review':return go('quiz/'+r.id);
- case 'again':return start(r.mode==='本轮错题'?'全部':r.mode,{shuffle:profile.randomRounds.includes(r.id)});
+ case 'again':return start(r.mode==='本轮错题'?'全部':r.mode,{shuffle:r.shuffle??profile.randomRounds.includes(r.id)});
  case 'roundWrong':return start('本轮错题',{previous:r.id});
  case 'quizFavorite':{
   const q=game.item;await api('favorite',{question:q.id,on:!q.favorite,round:r.id});
@@ -323,6 +409,7 @@ main.addEventListener('click',async event=>{
  try{await doAction(el.dataset.act,el);}catch(e){notice(e.message);}finally{busy=false;if(el.isConnected)el.disabled=false;}
 });
 main.addEventListener('change',async event=>{
+ if(offline&&event.target.id==='files'){await importFiles(event.target);return;}
  if(event.target.id==='avatarFile'){
   const file=event.target.files[0];if(!file)return;
   event.target.disabled=true;
@@ -335,7 +422,7 @@ main.addEventListener('change',async event=>{
  const {id,cursor:pos}=game.round, selected=currentSelected();game.item.selected=selected;
  queue=queue.catch(()=>{}).then(()=>api('draft',{id,pos,selected})).catch(e=>notice(e.message));
 });
-taskSelect.addEventListener('change',()=>{if(preview)api('cancel',{token:preview.token}).catch(()=>{});preview=null;saveTask(taskSelect.value);game=null;go('home');});
+taskSelect.addEventListener('change',()=>switchTask(taskSelect.value).catch(e=>notice(e.message)));
 window.addEventListener('hashchange',render);
 const updater=offline?createUpdater({
  state:value=>{

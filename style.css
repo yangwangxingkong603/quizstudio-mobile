@@ -19,3 +19,8 @@ nav a[aria-current=page]{font-weight:750}
 .hero .practice-note{font-size:.86rem;margin:11px 0 0}
 .version-panel p{margin-bottom:.4em}
 @media(max-width:520px){nav a{flex:1;padding:5px 2px;font-size:.72rem}nav{gap:2px}}
+.task .task-name{display:block;max-width:min(48vw,360px);color:var(--ink);font-size:.83rem;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.task [hidden]{display:none}
+.library-row{padding:12px 0;border-top:1px solid var(--line)}
+.library-row:first-of-type{border-top:0}
+.file-action:has(input:disabled){opacity:.65}

@@ -14,7 +14,7 @@ let connection;
 const open=()=>connection??=openStore().catch(e=>{connection=null;throw e;});
 function save(state){
  const name=now().replace(/[:.]/g,'-')+'-'+uuid().slice(0,8);
- state.backups=[{name,data:structuredClone(state.dataset)},...state.backups].slice(0,3);
+ state.backups=[{name,data:structuredClone(state.dataset),roundActivity:structuredClone(state.roundActivity??{})},...state.backups].slice(0,3);
  return name;
 }
 function diff(d,id,questions){
@@ -28,6 +28,7 @@ function diff(d,id,questions){
 }
 export function offlineOperation(state,route,b){
  const d=state.dataset;
+ const activity=state.roundActivity??{};
  const task=id=>d.tasks.find(x=>x.id===id)||fail('找不到任务');
  const round=id=>d.rounds.find(x=>x.id===id)||fail('找不到轮次');
  const items=id=>d.items.filter(i=>i.round===id).sort((a,b)=>a.pos-b.pos);
@@ -37,22 +38,36 @@ export function offlineOperation(state,route,b){
  const wrong=id=>d.wrong.find(w=>w.question===id);
  const lastVersion=q=>q.current||d.versions.findLast(v=>v.question===q.id)?.id;
  const questions=id=>d.questions.filter(q=>q.task===id).sort((a,b)=>a.position-b.position);
+ function operated(id){
+  return Object.hasOwn(state.roundActivity??{},id)?state.roundActivity[id]:null;
+ }
+ function touch(id,shuffle){
+  const prior=operated(id);
+  const at=Math.max(Date.now(),(state.lastRoundActivity??0)+1);
+  state.lastRoundActivity=at;
+  state.roundActivity={...state.roundActivity,[id]:{at,shuffle:shuffle==null?prior?.shuffle:Number(!!shuffle)}};
+ }
  function summary(id){
   const a=answers(id);
-  return {...round(id),total:items(id).length,answered:a.length,correct:a.filter(x=>x.correct).length,newwrong:a.reduce((n,x)=>n+x.newwrong,0),newfavorites:d.round_favorites.filter(f=>f.round===id).length};
+  const r=round(id), usage=operated(id);
+  const lastActivity=usage?.at??a.reduce((latest,answer)=>Math.max(latest,Date.parse(answer.created)||0),Date.parse(r.created)||0);
+  return {...r,shuffle:usage?.shuffle??null,lastActivity,total:items(id).length,answered:a.length,correct:a.filter(x=>x.correct).length,newwrong:a.reduce((n,x)=>n+x.newwrong,0),newfavorites:d.round_favorites.filter(f=>f.round===id).length};
  }
- function view(id){
-  const r=summary(id), i=items(id)[r.cursor], a=answers(id).find(x=>x.pos===i.pos);
+ function view(id,position){
+  const r=summary(id);
+  if(position!==undefined)r.cursor=position;
+  const i=items(id)[r.cursor], a=answers(id).find(x=>x.pos===i.pos);
   const {keys,answer,raw,...q}=body(i.version);
   return {round:r,item:{...q,id:i.question,favorite:!!favorite(i.question),selected:parse(a?.selected??i.draft),correct:a?.correct??null,submitted:!!a,answer:a?keys:undefined}};
  }
  switch(route){
  case 'home':{
-  const tasks=[...d.tasks].sort((a,b)=>a.archived-b.archived||b.created.localeCompare(a.created));
+  const tasks=d.tasks.map(x=>({...x,total:questions(x.id).filter(q=>q.current).length})).sort((a,b)=>a.archived-b.archived||b.created.localeCompare(a.created));
   const t=tasks.find(x=>x.id===b.task)||tasks[0];if(!t)return {tasks,roots:[]};
   const q=questions(t.id), ids=new Set(q.filter(x=>x.current).map(x=>x.id)), rounds=d.rounds.filter(r=>r.task===t.id).sort((a,b)=>b.created.localeCompare(a.created)).map(r=>summary(r.id));
   const answered=new Set(d.answers.map(a=>json([a.round,a.pos])));
-  return {tasks,task:t,roots:[],rounds,stats:{total:ids.size,done:new Set(d.items.filter(i=>ids.has(i.question)&&answered.has(json([i.round,i.pos]))).map(i=>i.question)).size,
+  const pending=rounds.filter(r=>!r.completed).sort((a,b)=>b.lastActivity-a.lastActivity)[0];
+  return {tasks,task:t,roots:[],rounds,pending:pending?.id??null,stats:{total:ids.size,done:new Set(d.items.filter(i=>ids.has(i.question)&&answered.has(json([i.round,i.pos]))).map(i=>i.question)).size,
    attempts:rounds.reduce((n,r)=>n+r.answered,0),wrong:q.filter(x=>wrong(x.id)?.active).length,favorites:q.filter(x=>favorite(x.id)).length},
    imports:d.imports.filter(x=>x.task===t.id).sort((a,b)=>b.created.localeCompare(a.created)).map(x=>({...x,report:parse(x.report)}))};
  }
@@ -89,6 +104,7 @@ export function offlineOperation(state,route,b){
   for(const table of ['wrong','favorites','versions','items','round_favorites'])d[table]=d[table].filter(x=>!q.has(x.question));
   d.answers=d.answers.filter(x=>!r.has(x.round));d.rounds=d.rounds.filter(x=>!r.has(x.id));d.questions=d.questions.filter(x=>!q.has(x.id));
   d.source_files=d.source_files.filter(x=>!batches.has(x.batch));d.imports=d.imports.filter(x=>!batches.has(x.id));d.tasks=d.tasks.filter(x=>x.id!==t.id);
+  state.roundActivity=Object.fromEntries(Object.entries(activity).filter(([key])=>!r.has(key)));
   return {name};
  }
  case 'start':{
@@ -107,12 +123,19 @@ export function offlineOperation(state,route,b){
   if(b.shuffle)for(let i=selected.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[selected[i],selected[j]]=[selected[j],selected[i]];}
   const id=uuid();d.rounds.push({id,task:t.id,mode:b.mode,created:now(),completed:null,cursor:0});
   selected.forEach((q,pos)=>d.items.push({round:id,pos,question:q.question,version:q.version,draft:'[]'}));
+  touch(id,b.shuffle??false);
   return view(id);
+ }
+ case 'resume':{
+  task(b.task);
+  const pending=b.id?summary(b.id):d.rounds.filter(x=>x.task===b.task&&!x.completed).map(x=>summary(x.id)).sort((a,b)=>b.lastActivity-a.lastActivity)[0];
+  if(!pending||pending.task!==b.task||pending.completed)fail('没有待继续的答题任务');
+  touch(pending.id);return view(pending.id);
  }
  case 'round':return view(b.id);
  case 'move':{
   if(!Number.isInteger(b.pos)||b.pos<0||b.pos>=items(b.id).length)fail('题目位置无效');
-  round(b.id).cursor=b.pos;return view(b.id);
+  round(b.id).cursor=b.pos;touch(b.id);return view(b.id);
  }
  case 'draft':case 'answer':{
   const r=round(b.id),i=items(b.id)[b.pos], a=answers(b.id).find(x=>x.pos===b.pos), selected=b.selected;
@@ -120,21 +143,32 @@ export function offlineOperation(state,route,b){
   if(a)return {correct:!!a.correct,repeated:true};
   const q=body(i.version);
   if(!Array.isArray(selected)||new Set(selected).size!==selected.length||selected.some(k=>!q.options.some(o=>o.key===k))||q.kind!=='多选题'&&selected.length>1||route==='answer'&&!selected.length)fail('答案选择无效');
-  if(route==='draft'){i.draft=json(selected);return {};}
+  if(route==='draft'){i.draft=json(selected);touch(r.id);return {};}
   const correct=grade(q.keys,selected), date=now(), prior=wrong(i.question), fresh=!correct&&!prior?.active?1:0;
   if(!correct){if(prior)Object.assign(prior,{count:prior.count+1,last:date,active:1});else d.wrong.push({question:i.question,count:1,active:1,last:date});}
   d.answers.push({round:r.id,pos:i.pos,selected:json(selected),correct:Number(correct),newwrong:fresh,created:date});
-  if(!r.completed&&answers(r.id).length===items(r.id).length)r.completed=date;
-  return {...view(r.id),correct,answer:q.keys};
+  const sequence=items(r.id), answered=new Set(answers(r.id).map(row=>row.pos));
+  if(!r.completed&&answered.size===sequence.length)r.completed=date;
+  let advance=null;
+  if(!r.completed&&r.cursor===i.pos){
+   advance=sequence.find(row=>row.pos>i.pos&&!answered.has(row.pos))?.pos??sequence.find(row=>!answered.has(row.pos))?.pos??null;
+   if(advance!==null)r.cursor=advance;
+  }
+  touch(r.id);
+  return {...view(r.id,i.pos),advance,correct,answer:q.keys};
  }
  case 'favorite':case 'removeWrong':{
   const q=d.questions.find(x=>x.id===b.question);if(!q)fail('找不到题目');
   if(route==='removeWrong'){const w=wrong(q.id);if(w)w.active=0;return {};}
+  if(b.round){
+   const r=round(b.round);
+   if(r.task!==q.task||!items(r.id).some(i=>i.question===q.id))fail('题目不在此轮次');
+   touch(r.id);
+  }
   if(b.on&&!favorite(q.id)){
    d.favorites.push({question:q.id,created:now()});
    if(b.round){
     const r=round(b.round);
-    if(r.task!==q.task||!items(r.id).some(i=>i.question===q.id))fail('题目不在此轮次');
     if(!r.completed&&!d.round_favorites.some(f=>f.round===r.id&&f.question===q.id))d.round_favorites.push({round:r.id,question:q.id});
    }
   }else if(!b.on)d.favorites=d.favorites.filter(f=>f.question!==q.id);
@@ -168,6 +202,7 @@ export function offlineOperation(state,route,b){
   const snapshot=state.backups.find(s=>s.name===b.name);
   if(!snapshot||!b.confirm)fail('请确认恢复文件');
   validate(snapshot.data);const protectedBackup=save(state);state.dataset=structuredClone(snapshot.data);
+  if(snapshot.roundActivity)state.roundActivity=structuredClone(snapshot.roundActivity);
   return {protectedBackup};
  }
  case 'packExport':return d;
