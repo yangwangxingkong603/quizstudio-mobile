@@ -74,7 +74,7 @@ function packPanel(){
  return `<section class="panel stack"><h2>跨设备迁移</h2>
  <p class="muted">数据包包含题库和学习进度。换设备后，在同一入口选择该文件并预览合并。建议定期保存一份到设备外。</p>
  <div class="row">${button('导出全部数据包','packExport','primary')}${offline?button('安装到手机','installOffline'):''}</div>
- <label>选择 .quizpack 数据包<input class="block" id="packFile" type="file" accept=".quizpack,application/json"></label>
+ <label>选择 .quizpack 数据包<input class="block" id="packFile" type="file"></label>
  <div>${button('预览数据包','packPreview')}</div>
  ${p?`<div class="panel"><h3>迁移预览</h3>
  <p>新增任务 ${p.additions.tasks} · 已有任务 ${p.existingTasks} · 新增题目 ${p.additions.questions} · 新增答题 ${p.additions.answers}</p>
@@ -275,3 +275,4 @@ if(offline){
  }
 }else if(isSecureContext&&'serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(console.error);
 render();
+
