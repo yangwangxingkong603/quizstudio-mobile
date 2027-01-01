@@ -2,6 +2,11 @@
   "schema": 1,
   "days": [
     {
+      "date": "2027-01-02",
+      "topic": "认识 API：让软件调用 AI 能力",
+      "count": 10
+    },
+    {
       "date": "2027-01-01",
       "topic": "认识 Skill",
       "count": 10
