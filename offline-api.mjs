@@ -1,6 +1,7 @@
 import {openStore,access} from './offline-store.mjs';
 import {parseBrowser,digest,bytesFrom64} from './browser-parser.mjs';
-import {empty,grade,validate,makePack,readPack,merge} from './quizpack.mjs';
+import {empty,gradeQuestion,choices,validate,makePack,readPack,merge} from './quizpack.mjs';
+import {dailyId,readDailyPack} from './ai-daily.mjs';
 const json=JSON.stringify, parse=JSON.parse, uuid=()=>crypto.randomUUID(), now=()=>new Date().toISOString();
 const fail=message=>{throw Error(message);};
 const readOnly=new Set(['home','round','list','export','backups','packExport']);
@@ -57,8 +58,8 @@ export function offlineOperation(state,route,b){
   const r=summary(id);
   if(position!==undefined)r.cursor=position;
   const i=items(id)[r.cursor], a=answers(id).find(x=>x.pos===i.pos);
-  const {keys,answer,raw,...q}=body(i.version);
-  return {round:r,item:{...q,id:i.question,favorite:!!favorite(i.question),selected:parse(a?.selected??i.draft),correct:a?.correct??null,submitted:!!a,answer:a?keys:undefined}};
+  const {keys,answer,raw,explanation,references,...q}=body(i.version);
+  return {round:r,item:{...q,id:i.question,favorite:!!favorite(i.question),selected:parse(a?.selected??i.draft),correct:a?.correct??null,submitted:!!a,answer:a?(q.kind==='填空题'?[keys[0]]:keys):undefined,explanation:a?explanation:undefined,references:a?references:undefined}};
  }
  switch(route){
  case 'home':{
@@ -70,6 +71,21 @@ export function offlineOperation(state,route,b){
   return {tasks,task:t,roots:[],rounds,pending:pending?.id??null,stats:{total:ids.size,done:new Set(d.items.filter(i=>ids.has(i.question)&&answered.has(json([i.round,i.pos]))).map(i=>i.question)).size,
    attempts:rounds.reduce((n,r)=>n+r.answered,0),wrong:q.filter(x=>wrong(x.id)?.active).length,favorites:q.filter(x=>favorite(x.id)).length},
    imports:d.imports.filter(x=>x.task===t.id).sort((a,b)=>b.created.localeCompare(a.created)).map(x=>({...x,report:parse(x.report)}))};
+ }
+ case 'dailyImport':{
+  const pack=readDailyPack(b.pack),id=dailyId(pack.date);
+  // Immutable per-day imports: refreshing never resets or reassigns any progress.
+  if(d.tasks.some(t=>t.id===id))return {id,added:false};
+  const batch=id+':batch',created=pack.date+'T00:00:00+08:00';
+  d.tasks.push({id,name:'AI 每日题库 · '+pack.date+' · '+pack.topic,created,archived:0});
+  d.imports.push({id:batch,task:id,created,report:json({files:[{name:pack.date+'.json',source:'AI 每日题库'}],issues:[]})});
+  pack.questions.forEach((q,position)=>{
+   const qid=id+':'+q.key,version=qid+':v1';
+   d.questions.push({id:qid,task:id,current:version,stable:q.key,position});
+   d.versions.push({id:version,question:qid,batch,body:json(q)});
+  });
+  validate(d);
+  return {id,added:true};
  }
  case 'import':{
   const p=drafts.get(b.token);if(!p||!p.questions.length)fail('请先预览可导入的题目');
@@ -142,9 +158,9 @@ export function offlineOperation(state,route,b){
   if(!i||!Number.isInteger(b.pos))fail('题目位置无效');
   if(a)return {correct:!!a.correct,repeated:true};
   const q=body(i.version);
-  if(!Array.isArray(selected)||new Set(selected).size!==selected.length||selected.some(k=>!q.options.some(o=>o.key===k))||q.kind!=='多选题'&&selected.length>1||route==='answer'&&!selected.length)fail('答案选择无效');
+  if(!choices(q,selected,route==='draft'))fail('答案无效');
   if(route==='draft'){i.draft=json(selected);touch(r.id);return {};}
-  const correct=grade(q.keys,selected), date=now(), prior=wrong(i.question), fresh=!correct&&!prior?.active?1:0;
+  const correct=gradeQuestion(q,selected), date=now(), prior=wrong(i.question), fresh=!correct&&!prior?.active?1:0;
   if(!correct){if(prior)Object.assign(prior,{count:prior.count+1,last:date,active:1});else d.wrong.push({question:i.question,count:1,active:1,last:date});}
   d.answers.push({round:r.id,pos:i.pos,selected:json(selected),correct:Number(correct),newwrong:fresh,created:date});
   const sequence=items(r.id), answered=new Set(answers(r.id).map(row=>row.pos));
@@ -155,7 +171,7 @@ export function offlineOperation(state,route,b){
    if(advance!==null)r.cursor=advance;
   }
   touch(r.id);
-  return {...view(r.id,i.pos),advance,correct,answer:q.keys};
+  return {...view(r.id,i.pos),advance,correct};
  }
  case 'favorite':case 'removeWrong':{
   const q=d.questions.find(x=>x.id===b.question);if(!q)fail('找不到题目');
