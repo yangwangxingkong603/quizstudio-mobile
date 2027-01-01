@@ -1,4 +1,4 @@
-export const VERSION='1.4.0';
+export const VERSION='1.5.0';
 const versionUrl=new URL('./version.json',import.meta.url);
 const newer=(a,b)=>{
  const parts=value=>value.split('.').map(Number);

@@ -1,5 +1,6 @@
 import {preferences,compressAvatar} from './preferences.mjs';
 import {createUpdater,VERSION} from './updates.mjs';
+import {DAILY_BANK,dailyId,isDaily,dayFromId,beijingDay,fetchCatalog,fetchDaily} from './ai-daily.mjs';
 
 const offline=document.documentElement.hasAttribute('data-offline');
 const localApi=offline?import('./offline-api.mjs'):null;
@@ -16,6 +17,7 @@ async function updateProfile(change){
 
 let packPreview, installPrompt, fileImport, importing=false;
 const $=s=>document.querySelector(s), main=$('#main'), taskSelect=$('#tasks');
+let dailyCatalog=[],dailyState='正在检查每日题库',dailySync=null;
 let task=localStorage.getItem(offline?'quiz-offline-task':'quiz-task')||'', state, game, preview, timer, notification, queue=Promise.resolve(), renderId=0;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const date=x=>x?new Date(x).toLocaleString('zh-CN'):'';
@@ -31,13 +33,52 @@ async function api(route,body={}){
 }
 function saveTask(id){task=id||'';localStorage.setItem(offline?'quiz-offline-task':'quiz-task',task);}
 function chooseTasks(){
- const single=document.getElementById('single-task'), multiple=state.tasks.length>1;
+ const single=document.getElementById('single-task'), multiple=offline||state.tasks.length>1;
  taskSelect.hidden=!multiple;
  single.hidden=multiple;
  single.textContent=state.task?.name||'还没有题库';
  single.title=single.textContent;
- taskSelect.innerHTML=state.tasks.map(t=>`<option value="${esc(t.id)}" ${t.id===task?'selected':''}>${esc(t.name)}${t.archived?'（已归档）':''}</option>`).join('');
+ const ordinary=state.tasks.filter(t=>!isDaily(t.id));
+ const row=t=>`<option value="${esc(t.id)}" ${t.id===task&&page()!=='daily'?'selected':''}>${esc(t.name)}${t.archived?'（已归档）':''}</option>`;
+ const active=state.tasks.find(t=>t.id===task&&isDaily(t.id));
+ taskSelect.innerHTML=(offline?`<option value="${DAILY_BANK}" ${page()==='daily'||!state.task?'selected':''}>AI 每日题库</option>`:'')+(active?row(active):'')+ordinary.map(row).join('');
  taskSelect.disabled=!multiple;
+}
+async function openDaily(day){
+ await sync();
+ const id=dailyId(day), local=await api('home',{task:id});
+ if(!local.tasks.some(t=>t.id===id)){const pack=await fetchDaily(day),entry=dailyCatalog.find(d=>d.date===day);if(entry&&(entry.count!==pack.questions.length||entry.topic!==pack.topic))throw Error('每日题库目录和内容不一致');await api('dailyImport',{pack});}
+ saveTask(id);game=null;go('home');
+}
+function refreshDaily(){
+ if(!offline||dailySync)return dailySync;
+ dailySync=Promise.resolve().then(async()=>{
+  try{
+   if(!navigator.onLine)throw Error('离线');
+   const catalog=(await fetchCatalog()).filter(x=>x.date<=beijingDay());
+   dailyCatalog=catalog;
+   const latest=catalog[0];
+   if(latest){
+    const data=await api('home',{task:dailyId(latest.date)});
+    if(!data.tasks.some(t=>t.id===dailyId(latest.date))){
+     const pack=await fetchDaily(latest.date);
+     if(pack.questions.length!==latest.count||pack.topic!==latest.topic)throw Error('每日题库目录和内容不一致');
+     await api('dailyImport',{pack});
+    }
+    dailyState=latest.date===beijingDay()?'今日题库已准备':'最新已发布：'+latest.date+'；今日题库尚未发布';
+   }else dailyState='还没有发布每日题库';
+  }catch{dailyState='暂时无法同步 · 仍可练习已下载题库';}
+  finally{dailySync=null;if(page()==='daily'||page()==='home')await render();}
+ });
+ return dailySync;
+}
+function dailyPage(){
+ const local=state.tasks.filter(t=>isDaily(t.id));
+ const days=new Map(dailyCatalog.map(d=>[d.date,{...d,local:false}]));
+ for(const t of local){const d=dayFromId(t.id);days.set(d,{date:d,topic:days.get(d)?.topic??t.name.split(' · ').slice(2).join(' · '),count:t.total,local:true});}
+ const rows=[...days.values()].sort((a,b)=>b.date.localeCompare(a.date));
+ return `<h1>AI 每日题库</h1><section class="panel daily-panel"><div class="row spread"><div><h2>每日练习，循序渐进</h2><p class="muted">${esc(dailyState)}</p></div>${button('检查新题','refreshDaily')}</div><p>联网打开应用即可获取新题；学习记录、错题和收藏只保存在本机。</p></section>`+
+ (rows.length?rows.map((d,i)=>`<section class="panel daily-panel"><div class="row spread"><div><h3>${esc(d.date)} · ${esc(d.topic)}</h3><span class="muted">${d.count} 道题 · ${d.local?'已下载，可离线练习':'联网获取'}${i===0?' · 最新':''}</span></div>${button(d.local?'打开题库':'下载并打开','openDaily','primary',idattr(d.date))}</div></section>`).join(''):no('还没有已发布或已下载的题库。联网后点「检查新题」。'));
 }
 function go(page){const value='#'+page;if(location.hash===value)render();else location.hash=value;}
 const metrics=entries=>`<div class="grid">${entries.map(([label,value])=>`<div class="metric"><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>`;
@@ -70,7 +111,7 @@ function historyPage(){
  ${hidden.length?`<details class="panel"><summary>恢复已从列表删除的记录（${hidden.length}）</summary>${recent(hidden,{hidden:true})}</details>`:''}`;
 }
 function home(){
- const intro=profilePanel();
+ const intro=profilePanel()+(offline?`<section class="panel daily-panel"><div class="row spread"><div><h2>AI 每日题库</h2><p class="muted">${esc(dailyState)}</p></div><a class="tile daily-link" href="#daily">进入每日练习</a></div></section>`:'');
  if(!state.task)return intro+`<section class="hero"><h1>随身刷题</h1><p>导入题库，开始第一轮练习。</p><a class="tile" href="#manage">导入题库</a></section><div id="home-update">${updatePanel()}</div>`;
  const {stats,rounds,pending}=state;
  return intro+`<section class="hero"><h1>${esc(state.task.name)}</h1><p>${stats.done} / ${stats.total} 道题已作答</p>
@@ -82,10 +123,12 @@ function home(){
 function quiz(){
  const {round:r,item:q}=game;
  const feedback=q.submitted?(q.correct?'正确':'错误 · 正确答案 '+q.answer.join('、')):'';
+ const options=q.kind==='填空题'?`<label>请输入答案<input id="fill-answer" type="text" class="block" name="fill-answer" maxlength="250" autocomplete="off" value="${esc(q.selected[0]??'')}" ${q.submitted?'disabled':''}></label>`:q.options.map(o=>`<label class="option"><input type="${q.kind==='多选题'?'checkbox':'radio'}" name="choice" value="${esc(o.key)}" ${q.selected.includes(o.key)?'checked':''} ${q.submitted?'disabled':''}><span>${q.kind==='判断题'?'':esc(o.key)+'.　'}${esc(o.text)}</span></label>`).join('');
+ const explanation=q.submitted&&q.explanation?`<details class="panel explanation"><summary>题目解析</summary><p>正确答案：${esc(q.answer.join('、'))}</p><p>${esc(q.explanation)}</p>${(q.references??[]).filter(u=>{try{return new URL(u).protocol==='https:'}catch{return false}}).map((u,i)=>`<p><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">参考资料 ${i+1}</a></p>`).join('')}</details>`:'';
  return `<section class="question"><div class="row spread"><span class="tag">${q.kind}</span><span class="muted">第 ${r.cursor+1} / ${r.total} 题 · 已答 ${r.answered}</span>${button(q.favorite?'★ 已收藏':'☆ 收藏','quizFavorite','',`aria-pressed="${q.favorite}"`)}</div>
  <progress class="track" max="${r.total}" value="${r.answered}"></progress><div class="stem">${esc(q.stem)}</div>
- <div id="options" class="stack">${q.options.map(o=>`<label class="option"><input type="${q.kind==='多选题'?'checkbox':'radio'}" name="choice" value="${esc(o.key)}" ${q.selected.includes(o.key)?'checked':''} ${q.submitted?'disabled':''}><span>${q.kind==='判断题'?'':esc(o.key)+'.　'}${esc(o.text)}</span></label>`).join('')}</div>
- <div class="feedback ${q.correct?'good':'bad'}" role="status">${feedback}</div>
+ <div id="options" class="stack">${options}</div>
+ <div class="feedback ${q.correct?'good':'bad'}" role="status">${feedback}</div>${explanation}
  <div class="row spread">${button('上一题','previous','',r.cursor===0?'disabled':'')}${q.submitted?'':button('提交答案','answer','primary')}${r.cursor<r.total-1?button('下一题','next'):r.completed?button('本轮报告','report'):button('跳到未答题','unanswered')}</div>
  <details class="panel"><summary>题目来源</summary>${source(q)}</details></section>`;
 }
@@ -100,7 +143,7 @@ function listPage(mode,rows,byTime){
  const wrong=mode==='错题';
  return `<h1>${wrong?'错题本':'我的收藏'}</h1><p class="muted">共 ${rows.length} 道题</p><div class="row">${rows.length?button('专项练习','special','primary')+button('随机练习','specialRandom'):''}${wrong&&rows.length?button(byTime?'按错误次数排序':'按最近错误排序','sort'):''}</div>`+
  (rows.length?rows.map(q=>`<article class="panel"><h3 class="stem">${esc(q.stem)}</h3>${source(q)}${wrong?`<p class="muted">答错 ${q.count} 次 · ${date(q.last)}</p>`:''}
- <details><summary>选项、正确答案与作答记录</summary>${q.options.map(o=>`<p class="option">${esc(o.key)}　${esc(o.text)}</p>`).join('')}<p>正确答案　${esc(q.answer)}</p>${q.history.map(a=>`<p class="muted">${date(a.created)} · ${esc(a.selected.join('、'))} · ${a.correct?'正确':'错误'}</p>`).join('')}</details>
+ <details><summary>选项、正确答案与作答记录</summary>${q.options.map(o=>`<p class="option">${esc(o.key)}　${esc(o.text)}</p>`).join('')}<p>正确答案　${esc(q.answer)}</p>${q.explanation?`<p>题目解析：${esc(q.explanation)}</p>`:''}${q.history.map(a=>`<p class="muted">${date(a.created)} · ${esc(a.selected.join('、'))} · ${a.correct?'正确':'错误'}</p>`).join('')}</details>
  <div class="row">${button('重新作答','single','',idattr(q.id))}${button(wrong?'移出错题本':'取消收藏',wrong?'removeWrong':'unfavorite','danger',idattr(q.id))}</div></article>`).join(''):no('这里暂时没有题目'));
 }
 function compactQuestion(q){
@@ -147,9 +190,9 @@ function manageMobile(){
  <label class="file-action">添加题库文件<input id="files" type="file" multiple aria-label="添加题库文件" ${importing?'disabled':''}></label>
  <div id="file-import-status" aria-live="polite">${importFeedback()}</div></section>
  <section class="panel"><h2>已导入题库</h2>
- ${state.tasks.length?state.tasks.map(x=>`<div class="row spread library-row"><div><strong>${esc(x.name)}</strong><div class="muted">${x.total} 道题${x.archived?' · 已归档':''}</div></div>
+ ${state.tasks.some(x=>!isDaily(x.id))?state.tasks.filter(x=>!isDaily(x.id)).map(x=>`<div class="row spread library-row"><div><strong>${esc(x.name)}</strong><div class="muted">${x.total} 道题${x.archived?' · 已归档':''}</div></div>
  ${x.id===t?.id?'<span class="tag">当前题库</span>':button('切换','switchTask','',idattr(x.id))}</div>`).join(''):no('还没有导入题库')}
- </section>${t?`<section class="panel"><h2>当前题库</h2><div class="row">${button('重命名','rename')}${button(t.archived?'恢复题库':'归档','archive')}${button('删除题库','delete','danger')}</div></section>`:''}`;
+ </section><p><a href="#daily">管理 AI 每日题库</a></p>${t&&!isDaily(t.id)?`<section class="panel"><h2>当前题库</h2><div class="row">${button('重命名','rename')}${button(t.archived?'恢复题库':'归档','archive')}${button('删除题库','delete','danger')}</div></section>`:''}`;
 }
 async function fileStage(message,details={}){
  fileImport={message,...details};
@@ -194,7 +237,9 @@ async function importFiles(input){
  }
 }
 async function switchTask(id){
- if(id===task||!state.tasks.some(x=>x.id===id))return;
+ if(id===DAILY_BANK){go('daily');return;}
+ if(id===task){if(page()==='daily')go('home');return;}
+ if(!state.tasks.some(x=>x.id===id))return;
  clearTimeout(timer);
  const wasPending=!!state.pending||page()==='quiz'&&!game?.round.completed;
  await sync();
@@ -235,6 +280,7 @@ async function render(){
   let html;
   if(current==='profile')html=profilePage();
   else if(current==='history')html=historyPage();
+  else if(current==='daily'&&offline)html=dailyPage();
   else if(current==='manage')html=offline?manageMobile():manage(await api('backups'));
   else if(current==='quiz'||current==='report'){
    const id=location.hash.split('/')[1];if(!id){go('home');return;}
@@ -249,7 +295,7 @@ async function render(){
   if(rid===renderId)main.innerHTML=html;
  }catch(e){if(rid===renderId)main.innerHTML=`<section class="panel"><h1>无法加载</h1><p>${esc(e.message)}</p><p>请确认 QuizStudio 已启动并能连接服务器。</p>${button('重试','retry')}</section>`;}
 }
-function currentSelected(){return [...main.querySelectorAll('#options input:checked')].map(x=>x.value);}
+function currentSelected(){const fill=main.querySelector('#fill-answer');if(fill)return fill.value.trim()?[fill.value]:[];return [...main.querySelectorAll('#options input:checked')].map(x=>x.value);}
 async function move(pos){await sync();const g=game;const next=await api('move',{id:g.round.id,pos});if(page()!=='quiz'||game!==g)return;game=next;main.innerHTML=quiz();}
 async function forward(){
  const r=game.round;
@@ -278,6 +324,8 @@ async function doAction(a,el){
  const id=el.dataset.id, r=game?.round;
  switch(a){
  case 'retry':return render();
+ case 'refreshDaily':return refreshDaily();
+ case 'openDaily':return openDaily(id);
  case 'saveName':{
   const name=$('#profileName').value.trim();
   await updateProfile(data=>{data.name=name||'我的刷题空间';});notice('显示名称已保存');return render();
@@ -327,7 +375,7 @@ async function doAction(a,el){
   if(page()!=='quiz'||game?.round.id!==r.id)return;
   if(g.repeated){return render();}
   game=g;main.innerHTML=quiz();
-  timer=setTimeout(()=>{if(page()==='quiz'&&game===g)forward().catch(e=>notice(e.message));},g.correct?650:2400);return;
+  if(!g.item.explanation)timer=setTimeout(()=>{if(page()==='quiz'&&game===g)forward().catch(e=>notice(e.message));},g.correct?650:2400);return;
  }
  case 'special':return start(mode());
  case 'specialRandom':return start(mode(),{shuffle:true});
@@ -418,8 +466,13 @@ main.addEventListener('change',async event=>{
   finally{event.target.disabled=false;}
   return;
  }
- if(event.target.name!=='choice'||!game||game.item.submitted)return;
+ if(!['choice','fill-answer'].includes(event.target.name)||!game||game.item.submitted)return;
  const {id,cursor:pos}=game.round, selected=currentSelected();game.item.selected=selected;
+ queue=queue.catch(()=>{}).then(()=>api('draft',{id,pos,selected})).catch(e=>notice(e.message));
+});
+main.addEventListener('input',event=>{
+ if(event.target.name!=='fill-answer'||!game||game.item.submitted)return;
+ const {id,cursor:pos}=game.round,selected=currentSelected();game.item.selected=selected;
  queue=queue.catch(()=>{}).then(()=>api('draft',{id,pos,selected})).catch(e=>notice(e.message));
 });
 taskSelect.addEventListener('change',()=>switchTask(taskSelect.value).catch(e=>notice(e.message)));
@@ -436,5 +489,6 @@ const updater=offline?createUpdater({
 if(offline){
  addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;});
  updater.connect().catch(e=>notice('离线资源缓存失败：'+e.message));
+ addEventListener('online',refreshDaily);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshDaily();});
 }else if(isSecureContext&&'serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(console.error);
-render();
+render().then(()=>{if(offline)refreshDaily();});

@@ -1,0 +1,250 @@
+{
+  "schema": 1,
+  "date": "2027-01-01",
+  "topic": "认识 Skill",
+  "questions": [
+    {
+      "id": "01",
+      "kind": "单选题",
+      "stem": "创建 Skill 的主要目的是什么？",
+      "options": [
+        {
+          "key": "A",
+          "text": "训练一个新的大模型"
+        },
+        {
+          "key": "B",
+          "text": "把可重复使用的工作方法和相关资源沉淀下来"
+        },
+        {
+          "key": "C",
+          "text": "提高电脑的硬件性能"
+        },
+        {
+          "key": "D",
+          "text": "免费获得模型使用额度"
+        }
+      ],
+      "keys": [
+        "B"
+      ],
+      "explanation": "Skill 将工作方法、资源与可选脚本整理成可复用的技能包。它不是训练模型，也不能改变额度。",
+      "references": [
+        "https://agentskills.io/home"
+      ]
+    },
+    {
+      "id": "02",
+      "kind": "单选题",
+      "stem": "如果一个技能只适用于某个读书视频制作项目，最合理的存放方式是？",
+      "options": [
+        {
+          "key": "A",
+          "text": "放进系统临时文件夹"
+        },
+        {
+          "key": "B",
+          "text": "每次重新复制到聊天框"
+        },
+        {
+          "key": "C",
+          "text": "存为该项目的专属 Skill"
+        },
+        {
+          "key": "D",
+          "text": "放到所有项目的公共设置中"
+        }
+      ],
+      "keys": [
+        "C"
+      ],
+      "explanation": "项目专属技能应随项目保存，例如 Codex 的 .agents/skills/。这样可与项目一起版本管理，不会把专属规则误用于其他项目。",
+      "references": [
+        "https://developers.openai.com/api/reference/cli"
+      ]
+    },
+    {
+      "id": "03",
+      "kind": "单选题",
+      "stem": "AI 为什么不需要在每次对话时完整读取所有已安装的 Skill？",
+      "options": [
+        {
+          "key": "A",
+          "text": "它可以根据任务匹配技能，再按需读取详细内容"
+        },
+        {
+          "key": "B",
+          "text": "它已将技能训练进模型参数"
+        },
+        {
+          "key": "C",
+          "text": "Skill 不包含具体工作要求"
+        },
+        {
+          "key": "D",
+          "text": "AI 永远只使用最近安装的技能"
+        }
+      ],
+      "keys": [
+        "A"
+      ],
+      "explanation": "先读取技能的名称和用途，任务匹配时再加载完整说明和需要的资源，叫按需加载。仍需要模型处理相关上下文。",
+      "references": [
+        "https://agentskills.io/home"
+      ]
+    },
+    {
+      "id": "04",
+      "kind": "单选题",
+      "stem": "智能剪辑过程中，哪项工作更适合由 FFmpeg 等本地程序承担？",
+      "options": [
+        {
+          "key": "A",
+          "text": "理解口播文案的主题"
+        },
+        {
+          "key": "B",
+          "text": "判断观众可能产生的情绪"
+        },
+        {
+          "key": "C",
+          "text": "决定转场是否符合叙事"
+        },
+        {
+          "key": "D",
+          "text": "按已确定的时间点裁切视频"
+        }
+      ],
+      "keys": [
+        "D"
+      ],
+      "explanation": "AI 更适合做语义理解、镜头决策。时间点确定后，FFmpeg 可以按参数执行裁切、混音或其他确定性操作。",
+      "references": [
+        "https://ffmpeg.org/ffmpeg.html"
+      ]
+    },
+    {
+      "id": "05",
+      "kind": "单选题",
+      "stem": "修改文案生成 Skill 后，怎样判断新版本是否真的有所改善？",
+      "options": [
+        {
+          "key": "A",
+          "text": "看文件是否变得更长"
+        },
+        {
+          "key": "B",
+          "text": "用相同的测试选题比较新旧版本的输出质量"
+        },
+        {
+          "key": "C",
+          "text": "只检查修改日期"
+        },
+        {
+          "key": "D",
+          "text": "根据文件名的版本号判断"
+        }
+      ],
+      "keys": [
+        "B"
+      ],
+      "explanation": "使用相同或可比的测试输入和质量标准，观察实际输出、失败和回归，才能判断改动是否有效。",
+      "references": [
+        "https://developers.openai.com/blog/eval-skills"
+      ]
+    },
+    {
+      "id": "06",
+      "kind": "判断题",
+      "stem": "在 Codex 中安装文案 Skill 后，自己开发的软件就会自动获得相应的文案生成按钮。",
+      "options": [
+        {
+          "key": "正确",
+          "text": "正确"
+        },
+        {
+          "key": "错误",
+          "text": "错误"
+        }
+      ],
+      "keys": [
+        "错误"
+      ],
+      "explanation": "Skill 运行在支持它的 Agent 环境中。应用自己的按钮仍须实现界面、任务编排和必要的模型及工具集成。",
+      "references": [
+        "https://developers.openai.com/plugins/concepts/skills",
+        "https://developers.openai.com/api/docs/guides/tools-skills"
+      ]
+    },
+    {
+      "id": "07",
+      "kind": "判断题",
+      "stem": "一个 Skill 即使不包含任何可执行代码，也可以指导 AI 完成有价值的工作。",
+      "options": [
+        {
+          "key": "正确",
+          "text": "正确"
+        },
+        {
+          "key": "错误",
+          "text": "错误"
+        }
+      ],
+      "keys": [
+        "正确"
+      ],
+      "explanation": "只包含指令的 Skill 也可以帮助 AI 按稳定的工作方法执行任务。程序脚本是可选的，适用于需要机械操作的步骤。",
+      "references": [
+        "https://developers.openai.com/plugins/concepts/skills"
+      ]
+    },
+    {
+      "id": "08",
+      "kind": "判断题",
+      "stem": "从 GitHub 下载的 Skill 不必检查其文件和脚本内容，因为所有 Skill 都天然安全。",
+      "options": [
+        {
+          "key": "正确",
+          "text": "正确"
+        },
+        {
+          "key": "错误",
+          "text": "错误"
+        }
+      ],
+      "keys": [
+        "错误"
+      ],
+      "explanation": "第三方技能可能包含不可信的指令、脚本或数据访问行为。使用前应审查来源、代码和所需权限，不执行来历不明的操作。",
+      "references": [
+        "https://developers.openai.com/api/docs/guides/tools-skills"
+      ]
+    },
+    {
+      "id": "09",
+      "kind": "填空题",
+      "stem": "标准 Agent Skill 中，核心的工作说明文件通常叫什么名字？",
+      "options": [],
+      "keys": [
+        "SKILL.md"
+      ],
+      "explanation": "核心说明文件是 SKILL.md，包含技能名称、用途和工作指令。",
+      "references": [
+        "https://agentskills.io/home"
+      ]
+    },
+    {
+      "id": "10",
+      "kind": "填空题",
+      "stem": "已经安装了名为 reading-script 的 Skill，如果想在 Codex 对话中显式指定它，应输入什么技能标记？",
+      "options": [],
+      "keys": [
+        "$reading-script"
+      ],
+      "explanation": "Codex 的显式调用写法为美元符号加技能名称，即 $reading-script；仅写 $ 还没有指定具体技能。",
+      "references": [
+        "https://developers.openai.com/blog/eval-skills"
+      ]
+    }
+  ]
+}

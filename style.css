@@ -24,3 +24,5 @@ nav a[aria-current=page]{font-weight:750}
 .library-row{padding:12px 0;border-top:1px solid var(--line)}
 .library-row:first-of-type{border-top:0}
 .file-action:has(input:disabled){opacity:.65}
+
+.daily-panel h2,.daily-panel h3{margin-bottom:.25em}.daily-panel p{margin-bottom:.4em}.daily-link{padding:10px 12px}.daily-panel{border-left:4px solid var(--green)}.explanation p{white-space:pre-wrap}.explanation summary{font-weight:700;color:var(--green)}

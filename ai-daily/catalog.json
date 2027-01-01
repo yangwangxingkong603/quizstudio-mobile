@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "days": [
+    {
+      "date": "2027-01-01",
+      "topic": "认识 Skill",
+      "count": 10
+    }
+  ]
+}

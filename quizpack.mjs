@@ -1,3 +1,4 @@
+import {normalizeFill} from './ai-daily.mjs';
 export const schema={
  tasks:'id name archived created',
  imports:'id task created report',
@@ -19,14 +20,16 @@ export const empty=()=>Object.fromEntries(tables.map(t=>[t,[]]));
 const flag=new Set(['archived','correct','newwrong','active']), numeric=new Set(['position','cursor','pos','count']);
 const nullable=new Set(['current','completed']);
 const modes=new Set(['全部','错题','收藏','本轮错题']);
-const kinds=new Set(['单选题','多选题','判断题']);
+const kinds=new Set(['单选题','多选题','判断题','填空题']);
 const assert=(test,message)=>{if(!test)throw Error(message);};
 const same=(t,a,b)=>keyOf(t,a)===keyOf(t,b)&&schema[t].every(k=>a[k]===b[k]);
 const parseObject=(value,context)=>{try{return JSON.parse(value);}catch{throw Error(context+' 格式无效');}};
-function choices(q,values,draft=false){
+export function choices(q,values,draft=false){
+ if(q.kind==='填空题')return Array.isArray(values)&&((draft&&values.length===0)||(values.length===1&&typeof values[0]==='string'&&values[0].length<=250&&!!normalizeFill(values[0])));
  return Array.isArray(values)&&(draft||values.length>0)&&new Set(values).size===values.length&&values.every(x=>q.options.some(o=>o.key===x))&&(q.kind==='多选题'||values.length<=1);
 }
 export function grade(keys,selected){return JSON.stringify([...keys].sort())===JSON.stringify([...selected].sort());}
+export function gradeQuestion(q,selected){return q.kind==='填空题'?selected.length===1&&q.keys.some(k=>normalizeFill(k)===normalizeFill(selected[0])):grade(q.keys,selected);}
 export function validate(input){
  assert(input&&typeof input==='object','数据表缺失');
  const m={};
@@ -47,7 +50,7 @@ export function validate(input){
  for(const v of input.versions){
   assert(by('questions',v.question)?.task===by('imports',v.batch)?.task&&by('imports',v.batch),'题目版本缺少有效批次');
   const q=parseObject(v.body,'题目内容');
-  assert(q&&kinds.has(q.kind)&&typeof q.stem==='string'&&Array.isArray(q.options)&&q.options.length>=2&&q.options.every(o=>o&&typeof o.key==='string'&&typeof o.text==='string')&&new Set(q.options.map(o=>o.key)).size===q.options.length&&choices(q,q.keys)&&typeof q.answer==='string','题目选项或标准答案无效');
+  assert(q&&kinds.has(q.kind)&&typeof q.stem==='string'&&Array.isArray(q.options)&&(q.kind==='填空题'?q.options.length===0&&Array.isArray(q.keys)&&q.keys.length>=1&&q.keys.every(k=>typeof k==='string'&&k.length<=250&&!!normalizeFill(k)):q.options.length>=2&&q.options.every(o=>o&&typeof o.key==='string'&&typeof o.text==='string')&&new Set(q.options.map(o=>o.key)).size===q.options.length&&choices(q,q.keys))&&typeof q.answer==='string','题目选项或标准答案无效');
   versionBodies.set(v.id,q);
  }
  for(const i of input.items){
@@ -59,7 +62,7 @@ export function validate(input){
  for(const i of input.items)assert(i.pos<itemTotals.get(i.round),'轮次题目位置不连续');
  for(const a of input.answers){
   const i=by('items',a.round,a.pos),q=i&&versionBodies.get(i.version),answer=parseObject(a.selected,'作答记录');
-  assert(q&&choices(q,answer)&&a.correct===Number(grade(q.keys,answer))&&(!a.correct||!a.newwrong),'答题记录与冻结版本不符');
+  assert(q&&choices(q,answer)&&a.correct===Number(gradeQuestion(q,answer))&&(!a.correct||!a.newwrong),'答题记录与冻结版本不符');
  }
  for(const t of ['wrong','favorites','round_favorites'])for(const x of input[t])assert(by('questions',x.question)&&(t!=='round_favorites'||by('rounds',x.round)?.task===by('questions',x.question).task),'学习记录缺少题目或轮次');
  for(const f of input.source_files)assert(by('imports',f.batch)&&f.name&&f.bytes.length%4===0&&!/[^A-Za-z0-9+/]/.test(f.bytes.replace(/={1,2}$/,'')),'原始文件记录无效');
